@@ -5,7 +5,7 @@ A Pelican plugin that adds a **Phasmophobia Config** page to servers running the
 
 ## Install
 
-Copy this folder to the panel's `plugins/phasmophobia-config`, then enable it under Admin > Plugins
+Copy this folder to the panel's `plugins/phasmophobia-config`, then install and enable it under Admin > Plugins
 (or `php artisan p:plugin:install phasmophobia-config`).
 
 ## What it does
@@ -24,3 +24,13 @@ Copy this folder to the panel's `plugins/phasmophobia-config`, then enable it un
   `PHASMO_EGG_NAME_CONTAINS`).
 
 `resources/defaults/remote-config.json` is a copy of the egg's default `remote-config.json`, used by Reset to defaults.
+
+## When a server is offline
+
+Switch on **Keep a copy for when servers are offline** in **Admin → Plugins → Phasmophobia Config → Settings**. It covers every Phasmophobia server on the panel.
+
+- The panel keeps a copy of the settings files, refreshed every 15 minutes and whenever you open or save a page. A server must have been online once before there is a copy. Copies are encrypted.
+- While a server's machine is offline, the pages open from that copy and tell you how old it is.
+- **Save and sync later** keeps your changes until the server is back, then sends them by themselves (checked every minute). You can view or cancel what is waiting.
+- Only the settings you changed are sent. If the same setting was also changed on the server, nothing is overwritten and you choose which one to keep.
+- The server's own file is copied to `remote-config-backups/` first. Editing raw JSON, restoring a backup and resetting need the server to be online.

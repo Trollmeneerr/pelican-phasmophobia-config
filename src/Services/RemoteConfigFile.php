@@ -3,8 +3,7 @@
 namespace PhasmoConfig\Services;
 
 use App\Models\Server;
-use App\Repositories\Daemon\DaemonFileRepository;
-use Illuminate\Contracts\Filesystem\FileNotFoundException;
+use PhasmoConfig\Support\OfflineFiles;
 
 /**
  * remote-config.json, badges.json and badge-unlocks.json of one Phasmophobia server, through the Wings file API.
@@ -14,15 +13,29 @@ final class RemoteConfigFile
 {
     private const CONTAINER_ROOT = '/home/container';
 
-    private const MAX_BYTES = 8_000_000;
+    public const MAX_BYTES = 8_000_000;
 
     public const BACKUP_DIR = 'remote-config-backups';
 
-    private DaemonFileRepository $files;
+    private OfflineFiles $files;
 
     public function __construct(private Server $server)
     {
-        $this->files = (new DaemonFileRepository())->setServer($server);
+        $this->files = app(OfflineFiles::class);
+    }
+
+    /** The files worth a copy for when the server is offline. */
+    public static function isSettingsFile(string $path): bool
+    {
+        return preg_match('/\.json$/i', $path) === 1 && ! str_starts_with($path, self::BACKUP_DIR . '/');
+    }
+
+    /** @return list<string> every file the page reads */
+    public function paths(): array
+    {
+        $dir = ltrim($this->dataDir() . '/', '/');
+
+        return [$this->path(), $dir . 'badges.json', $dir . 'badge-unlocks.json'];
     }
 
     /** remote-config.json's path inside the server's files, from the REMOTE_CONFIG variable. */
@@ -40,11 +53,7 @@ final class RemoteConfigFile
     /** @return string|null the file's text, or null when it does not exist yet */
     public function readRaw(?string $path = null): ?string
     {
-        try {
-            return $this->files->getContent($path ?? $this->path(), self::MAX_BYTES);
-        } catch (FileNotFoundException) {
-            return null;
-        }
+        return $this->files->read($this->server, $path ?? $this->path());
     }
 
     /** Decodes JSON text to an object tree; throws \JsonException with a readable message. */
@@ -73,19 +82,24 @@ final class RemoteConfigFile
         self::decode($raw);
 
         $current = $this->readRaw();
-        if ($current !== null && $current !== $raw) {
-            $this->files->putContent(self::BACKUP_DIR . '/remote-config-' . now('UTC')->format('Ymd-His') . '.json', $current);
-            $this->pruneBackups();
+        if ($current !== null && $current !== $raw && ! $this->files->needsCopy($this->server)) { // the sync keeps its own backup
+            $this->backUp($current);
         }
 
-        $this->files->putContent($this->path(), $raw);
+        $this->files->write($this->server, $this->path(), $raw);
+    }
+
+    public function backUp(string $current): void
+    {
+        $this->files->put($this->server, self::BACKUP_DIR . '/remote-config-' . now('UTC')->format('Ymd-His') . '.json', $current);
+        $this->pruneBackups();
     }
 
     /** @return list<string> backup file names, newest first */
     public function backups(): array
     {
         try {
-            $list = $this->files->getDirectory(self::BACKUP_DIR);
+            $list = $this->files->list($this->server, self::BACKUP_DIR);
         } catch (\Throwable) {
             return [];
         }
@@ -117,7 +131,7 @@ final class RemoteConfigFile
         $old = array_slice($this->backups(), $keep);
         if ($old !== []) {
             try {
-                $this->files->deleteFiles(self::BACKUP_DIR, $old);
+                $this->files->drop($this->server, self::BACKUP_DIR, $old);
             } catch (\Throwable $e) {
                 report($e);
             }
@@ -162,7 +176,7 @@ final class RemoteConfigFile
     /** @param list<string> $badges */
     public function writeBadgeUnlocks(bool $allPlayers, array $badges): void
     {
-        $this->files->putContent($this->dataDir() . '/badge-unlocks.json', self::encode([
+        $this->files->write($this->server, $this->dataDir() . '/badge-unlocks.json', self::encode([
             'allPlayers' => $allPlayers,
             'badges' => array_values($badges),
         ]));

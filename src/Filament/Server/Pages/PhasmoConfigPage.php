@@ -31,9 +31,11 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Illuminate\Support\Str;
+use PhasmoConfig\Filament\Server\Pages\Concerns\ShowsOfflineState;
 use PhasmoConfig\Services\RemoteConfigFile;
 use PhasmoConfig\Support\Access;
 use PhasmoConfig\Support\LabeledActions;
+use PhasmoConfig\Support\OfflineException;
 
 /**
  * One form over the Phasmophobia server's remote-config.json (read by the server on every request, so saves apply at
@@ -44,6 +46,7 @@ use PhasmoConfig\Support\LabeledActions;
 class PhasmoConfigPage extends Page implements HasForms
 {
     use InteractsWithForms;
+    use ShowsOfflineState;
 
     protected string $view = 'phasmophobia-config::page';
 
@@ -129,6 +132,7 @@ class PhasmoConfigPage extends Page implements HasForms
     public function load(): void
     {
         $this->loadError = null;
+        $this->sendWaiting();
         try {
             $file = $this->file();
             $raw = $file->readRaw() ?? RemoteConfigFile::defaults();
@@ -136,11 +140,14 @@ class PhasmoConfigPage extends Page implements HasForms
             $earned = $file->earnedBadges();
             $unlocks = $file->badgeUnlocks();
         } catch (\Throwable $e) {
-            report($e);
-            $this->loadError = $e instanceof \JsonException
+            if (! $e instanceof OfflineException) {
+                report($e);
+            }
+            $this->loadError = $e instanceof OfflineException ? $e->getMessage() : ($e instanceof \JsonException
                 ? 'remote-config.json is not valid JSON (' . $e->getMessage() . '). Fix it with "Edit raw JSON" or restore a backup.'
-                : 'Could not read the server files (' . class_basename($e) . ': ' . $e->getMessage() . ').';
+                : 'Could not read the server files (' . class_basename($e) . ': ' . $e->getMessage() . ').');
             $this->form->fill([]);
+            $this->noteCopy();
 
             return;
         }
@@ -162,6 +169,17 @@ class PhasmoConfigPage extends Page implements HasForms
             'advanced' => $this->readAdvanced($s),
             'badges' => $unlocks,
         ]);
+        $this->noteCopy();
+    }
+
+    protected function afterWaitingChanged(): void
+    {
+        $this->load();
+    }
+
+    protected function appliesWhen(): string
+    {
+        return 'Players see the change the next time the game asks.';
     }
 
     private function settings(object $tree): object
@@ -392,6 +410,7 @@ class PhasmoConfigPage extends Page implements HasForms
 
         $state = $this->form->getState();
         $file = $this->file();
+        $this->beforeSave();
 
         try {
             $current = $file->readRaw() ?? RemoteConfigFile::defaults();
@@ -427,6 +446,12 @@ class PhasmoConfigPage extends Page implements HasForms
             return;
         }
 
+        if (($configChanged || $badgesChanged) && ! $this->reachedServer()) {
+            $this->load();
+
+            return;
+        }
+
         Notification::make()
             ->title($configChanged || $badgesChanged ? 'Saved' : 'Nothing to save')
             ->body($configChanged || $badgesChanged ? 'The server reads these files on every request: players see the change the next time the game asks.' : null)
@@ -443,6 +468,7 @@ class PhasmoConfigPage extends Page implements HasForms
             ->statePath('data')
             ->disabled(fn () => ! $this->canWrite())
             ->components([
+                ...$this->offlineCallouts(),
                 Callout::make("Can't read the config")
                     ->description(fn () => $this->loadError)
                     ->danger()
@@ -694,7 +720,7 @@ class PhasmoConfigPage extends Page implements HasForms
     {
         return LabeledActions::header([
             Action::make('save')
-                ->label('Save')
+                ->label(fn () => $this->saveLabel())
                 ->icon('tabler-device-floppy')
                 ->keyBindings(['mod+s'])
                 ->visible(fn () => $this->canWrite() && $this->loadError === null)
@@ -704,13 +730,13 @@ class PhasmoConfigPage extends Page implements HasForms
                 ->icon('tabler-refresh')
                 ->color('gray')
                 ->tooltip('Read the files again and discard unsaved changes')
-                ->action(fn () => $this->load()),
+                ->action(fn () => $this->reloadFromServer()),
             ActionGroup::make([
                 Action::make('raw')
                     ->label('Edit raw JSON')
                     ->icon('tabler-braces')
                     ->color('gray')
-                    ->visible(fn () => $this->canWrite())
+                    ->visible(fn () => $this->canWrite() && ! $this->isOffline())
                     ->modalWidth('6xl')
                     ->modalSubmitActionLabel('Save file')
                     ->fillForm(fn () => ['raw' => $this->file()->readRaw() ?? RemoteConfigFile::defaults()])
@@ -729,7 +755,7 @@ class PhasmoConfigPage extends Page implements HasForms
                     ->label('Restore backup')
                     ->icon('tabler-history')
                     ->color('gray')
-                    ->visible(fn () => $this->canWrite())
+                    ->visible(fn () => $this->canWrite() && ! $this->isOffline())
                     ->modalDescription('A copy of remote-config.json is kept before every save. Restoring also keeps a copy of the current file first.')
                     ->modalSubmitActionLabel('Restore')
                     ->schema([
@@ -761,7 +787,7 @@ class PhasmoConfigPage extends Page implements HasForms
                     ->label('Reset to defaults')
                     ->icon('tabler-restore')
                     ->color('danger')
-                    ->visible(fn () => $this->canWrite())
+                    ->visible(fn () => $this->canWrite() && ! $this->isOffline())
                     ->requiresConfirmation()
                     ->modalDescription('Replaces remote-config.json with the one the server image ships with. A copy of the current file is kept as a backup.')
                     ->action(fn () => $this->writeWhole(RemoteConfigFile::defaults(), 'Reset to defaults')),

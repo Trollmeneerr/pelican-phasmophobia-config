@@ -12,6 +12,12 @@ return [
         'egg_name_contains' => env('PHASMO_EGG_NAME_CONTAINS', 'phasmophobia'),
     ],
 
+    /*
+     * Keep a copy of the settings files (encrypted, on the panel), so the page opens while a server's machine is offline
+     * and changes are sent once it is back. Set it in Admin > Plugins, or as PHASMO_OFFLINE_COPY in .env.
+     */
+    'offline_copy' => (bool) env('PHASMO_OFFLINE_COPY', false),
+
     /* Copies of remote-config.json kept before each save, in remote-config-backups/ on the server. */
     'backups_kept' => (int) env('PHASMO_BACKUPS_KEPT', 20),
 ];
