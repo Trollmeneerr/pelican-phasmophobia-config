@@ -14,7 +14,7 @@ Copy this folder to the panel's `plugins/phasmophobia-config`, then enable it un
   seasonal targets and end dates, crossplay, game versions, map rotation per weekday, Twitch drops, plus JSON editors for the
   rest. The server reads the file on every request, so a save applies without a restart.
 - Keys the form doesn't show are kept. Before every save a copy goes to `remote-config-backups/` (the last 20 are kept;
-  `PHASMO_BACKUPS_KEPT`). The header has Edit raw JSON, Restore backup, Reset to defaults and Download.
+  `PHASMO_BACKUPS_KEPT`). The header's More menu has Edit raw JSON, Restore backup, Download and Reset to defaults.
 - **Badges:** "Every player has every badge" writes `badge-unlocks.json` next to `badges.json`. Every player then gets the
   listed badges plus every badge anyone earned on the server. Needs a server build from
   [pelican-phasmophobia-egg](https://github.com/Trollmeneerr/pelican-phasmophobia-egg) from 13 December 2026 or later

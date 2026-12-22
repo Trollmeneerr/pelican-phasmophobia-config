@@ -5,6 +5,7 @@ namespace PhasmoConfig\Filament\Server\Pages;
 use App\Models\Server;
 use Carbon\Carbon;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\CodeEditor;
 use Filament\Forms\Components\CodeEditor\Enums\Language;
@@ -533,11 +534,11 @@ class PhasmoConfigPage extends Page implements HasForms
                         ->cloneable()
                         ->addActionLabel('Add task')
                         ->itemLabel(fn (array $state) => trim(($state['Id'] ?? '') . ' · ' . ($state['Name'] ?? ''), ' ·') ?: 'New task')
-                        ->columns(3)
+                        ->columns(['default' => 1, 'sm' => 2, 'xl' => 3])
                         ->schema([
                             Hidden::make('_orig'),
                             TextInput::make('Id')->label('Id')->integer()->required(),
-                            TextInput::make('Name')->label('Name')->columnSpan(2),
+                            TextInput::make('Name')->label('Name')->columnSpan(['default' => 1, 'xl' => 2]),
                             Select::make('Kind')->options(['Community' => 'Community', 'Personal' => 'Personal'])->default('Community')->selectablePlaceholder(false),
                             TextInput::make('Type')->label('Score type')->default('SeasonalEventPoints')->datalist(['SeasonalEventPoints']),
                             TextInput::make('Threshold')->label('Points needed')->integer()->minValue(0),
@@ -570,14 +571,14 @@ class PhasmoConfigPage extends Page implements HasForms
                 $fields[] = TextInput::make("seasonal.{$event}Stage{$stage}TargetScore")->label('Stage ' . ($i + 1) . ' community target')->integer()->minValue(0);
             }
             $fields[] = DateTimePicker::make("seasonal.{$event}EventEndDate")->label('Ends (UTC)')->seconds()->timezone('UTC');
-            $sections[] = Section::make($event)->columns(4)->schema($fields);
+            $sections[] = Section::make($event)->columns(['default' => 1, 'sm' => 2, 'xl' => 4])->schema($fields);
         }
 
         return Tab::make('Seasonal targets')->icon('tabler-target')->schema([
             ...$sections,
             Section::make('Trophy and badge thresholds')
                 ->description('Personal seasonal points needed for each trophy level and for the foil badge.')
-                ->columns(4)
+                ->columns(['default' => 1, 'sm' => 2, 'xl' => 4])
                 ->schema([
                     TextInput::make('seasonal.SeasonalEventTrophyLevelOneThreshold')->label('Trophy level 1')->integer()->minValue(0),
                     TextInput::make('seasonal.SeasonalEventTrophyLevelTwoThreshold')->label('Trophy level 2')->integer()->minValue(0),
@@ -603,12 +604,15 @@ class PhasmoConfigPage extends Page implements HasForms
     private function twitchTab(): Tab
     {
         return Tab::make('Twitch drops')->icon('tabler-brand-twitch')->schema([
-            Section::make('Campaign')->columns(3)->schema([
+            Section::make('Campaign')->columns(['default' => 1, 'sm' => 2, 'xl' => 3])->schema([
                 TextInput::make('twitch.Status')->label('Status')->integer(),
                 DateTimePicker::make('twitch.StartDate')->label('Starts (UTC)')->seconds()->timezone('UTC'),
                 DateTimePicker::make('twitch.EndDate')->label('Ends (UTC)')->seconds()->timezone('UTC'),
             ]),
-            Section::make('Rewards')->schema([
+            Section::make('Rewards')
+                ->description(fn (Get $get) => count((array) $get('twitch.Rewards')) . ' rewards. Open to edit them.')
+                ->collapsible()->collapsed()
+                ->schema([
                 Repeater::make('twitch.Rewards')
                     ->hiddenLabel()
                     ->table([
@@ -643,7 +647,7 @@ class PhasmoConfigPage extends Page implements HasForms
                         ->suggestions(fn () => $this->knownBadges)
                         ->nestedRecursiveRules(['regex:/^[A-Za-z0-9_]{1,64}$/'])
                         ->helperText('Badge names as the game uses them (letters, digits and _). The game has no public list, so add any that are missing.'),
-                    Actions::make([
+                    Actions::make(LabeledActions::row([
                         Action::make('fillBadges')
                             ->label('Add every known badge')
                             ->icon('tabler-list-check')
@@ -654,7 +658,7 @@ class PhasmoConfigPage extends Page implements HasForms
                                 $set('badges.badges', $list);
                                 Notification::make()->title(count($list) . ' badges listed')->body('Save to apply.')->success()->send();
                             }),
-                    ]),
+                    ])),
                     Callout::make('Needs the updated server image')
                         ->description('Server builds from before 13 December 2026 ignore badge-unlocks.json. Reinstall the server (or rebuild its image) once to update it.')
                         ->info(),
@@ -701,65 +705,67 @@ class PhasmoConfigPage extends Page implements HasForms
                 ->color('gray')
                 ->tooltip('Read the files again and discard unsaved changes')
                 ->action(fn () => $this->load()),
-            Action::make('raw')
-                ->label('Edit raw JSON')
-                ->icon('tabler-braces')
-                ->color('gray')
-                ->visible(fn () => $this->canWrite())
-                ->modalWidth('6xl')
-                ->modalSubmitActionLabel('Save file')
-                ->fillForm(fn () => ['raw' => $this->file()->readRaw() ?? RemoteConfigFile::defaults()])
-                ->schema([
-                    CodeEditor::make('raw')->hiddenLabel()->language(Language::Json)->required()
-                        ->rules([fn () => function (string $attribute, $value, \Closure $fail) {
-                            try {
-                                RemoteConfigFile::decode((string) $value);
-                            } catch (\JsonException $e) {
-                                $fail('Not valid: ' . $e->getMessage());
-                            }
-                        }]),
-                ])
-                ->action(fn (array $data) => $this->writeWhole((string) $data['raw'], 'Saved the raw file')),
-            Action::make('backups')
-                ->label('Restore backup')
-                ->icon('tabler-history')
-                ->color('gray')
-                ->visible(fn () => $this->canWrite())
-                ->modalDescription('A copy of remote-config.json is kept before every save. Restoring also keeps a copy of the current file first.')
-                ->modalSubmitActionLabel('Restore')
-                ->schema([
-                    Select::make('backup')
-                        ->label('Backup (UTC)')
-                        ->required()
-                        ->options(fn () => collect($this->file()->backups())->mapWithKeys(fn ($name) => [
-                            $name => preg_replace('/^remote-config-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})\.json$/', '$1-$2-$3 $4:$5:$6', $name),
-                        ])->all())
-                        ->noOptionsMessage('No backups yet'),
-                ])
-                ->action(function (array $data) {
-                    $raw = $this->file()->readBackup((string) $data['backup']);
-                    if ($raw === null) {
-                        Notification::make()->title('Backup not found')->danger()->send();
+            ActionGroup::make([
+                Action::make('raw')
+                    ->label('Edit raw JSON')
+                    ->icon('tabler-braces')
+                    ->color('gray')
+                    ->visible(fn () => $this->canWrite())
+                    ->modalWidth('6xl')
+                    ->modalSubmitActionLabel('Save file')
+                    ->fillForm(fn () => ['raw' => $this->file()->readRaw() ?? RemoteConfigFile::defaults()])
+                    ->schema([
+                        CodeEditor::make('raw')->hiddenLabel()->language(Language::Json)->required()
+                            ->rules([fn () => function (string $attribute, $value, \Closure $fail) {
+                                try {
+                                    RemoteConfigFile::decode((string) $value);
+                                } catch (\JsonException $e) {
+                                    $fail('Not valid: ' . $e->getMessage());
+                                }
+                            }]),
+                    ])
+                    ->action(fn (array $data) => $this->writeWhole((string) $data['raw'], 'Saved the raw file')),
+                Action::make('backups')
+                    ->label('Restore backup')
+                    ->icon('tabler-history')
+                    ->color('gray')
+                    ->visible(fn () => $this->canWrite())
+                    ->modalDescription('A copy of remote-config.json is kept before every save. Restoring also keeps a copy of the current file first.')
+                    ->modalSubmitActionLabel('Restore')
+                    ->schema([
+                        Select::make('backup')
+                            ->label('Backup (UTC)')
+                            ->required()
+                            ->options(fn () => collect($this->file()->backups())->mapWithKeys(fn ($name) => [
+                                $name => preg_replace('/^remote-config-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})\.json$/', '$1-$2-$3 $4:$5:$6', $name),
+                            ])->all())
+                            ->noOptionsMessage('No backups yet'),
+                    ])
+                    ->action(function (array $data) {
+                        $raw = $this->file()->readBackup((string) $data['backup']);
+                        if ($raw === null) {
+                            Notification::make()->title('Backup not found')->danger()->send();
 
-                        return;
-                    }
-                    $this->writeWhole($raw, 'Backup restored');
-                }),
-            Action::make('defaults')
-                ->label('Reset to defaults')
-                ->icon('tabler-restore')
-                ->color('danger')
-                ->visible(fn () => $this->canWrite())
-                ->requiresConfirmation()
-                ->modalDescription('Replaces remote-config.json with the one the server image ships with. A copy of the current file is kept as a backup.')
-                ->action(fn () => $this->writeWhole(RemoteConfigFile::defaults(), 'Reset to defaults')),
-            Action::make('download')
-                ->label('Download')
-                ->icon('tabler-download')
-                ->color('gray')
-                ->action(fn () => response()->streamDownload(function () {
-                    echo $this->file()->readRaw() ?? RemoteConfigFile::defaults();
-                }, 'remote-config.json', ['Content-Type' => 'application/json'])),
+                            return;
+                        }
+                        $this->writeWhole($raw, 'Backup restored');
+                    }),
+                Action::make('download')
+                    ->label('Download')
+                    ->icon('tabler-download')
+                    ->color('gray')
+                    ->action(fn () => response()->streamDownload(function () {
+                        echo $this->file()->readRaw() ?? RemoteConfigFile::defaults();
+                    }, 'remote-config.json', ['Content-Type' => 'application/json'])),
+                Action::make('defaults')
+                    ->label('Reset to defaults')
+                    ->icon('tabler-restore')
+                    ->color('danger')
+                    ->visible(fn () => $this->canWrite())
+                    ->requiresConfirmation()
+                    ->modalDescription('Replaces remote-config.json with the one the server image ships with. A copy of the current file is kept as a backup.')
+                    ->action(fn () => $this->writeWhole(RemoteConfigFile::defaults(), 'Reset to defaults')),
+            ])->label('More')->icon('tabler-dots-vertical')->color('gray'),
         ]);
     }
 

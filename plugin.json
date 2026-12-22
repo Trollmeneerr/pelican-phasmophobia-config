@@ -2,7 +2,7 @@
   "id": "phasmophobia-config",
   "name": "Phasmophobia Config",
   "author": "Refrigerator",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Edit the Phasmophobia private server's remote config (active event, event tasks, seasonal targets, map rotation, Twitch drops) in a native Pelican page, and give every player every badge.",
   "category": "plugin",
   "namespace": "PhasmoConfig",

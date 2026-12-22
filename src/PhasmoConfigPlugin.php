@@ -4,7 +4,9 @@ namespace PhasmoConfig;
 
 use Filament\Contracts\Plugin;
 use Filament\Panel;
+use Filament\View\PanelsRenderHook;
 use PhasmoConfig\Filament\Server\Pages\PhasmoConfigPage;
+use PhasmoConfig\Support\LabeledActions;
 
 class PhasmoConfigPlugin implements Plugin
 {
@@ -17,6 +19,7 @@ class PhasmoConfigPlugin implements Plugin
     {
         if ($panel->getId() === 'server') {
             $panel->pages([PhasmoConfigPage::class]);
+            $panel->renderHook(PanelsRenderHook::HEAD_END, fn () => LabeledActions::styles());
         }
     }
 
